@@ -176,6 +176,17 @@
 @media(prefers-reduced-motion:reduce){.portfolio-peek,.portfolio-nav button{transition:none}}
 .portfolio-nav .slide-counter{margin:0;justify-self:center}
 
+/* V16: centre <-> side motion, with fresh side previews instead of wraparound. */
+.portfolio-v15 .carousel-window{overflow:visible;background:transparent}
+.portfolio-v15 .carousel-slide{border-radius:28px;overflow:hidden;background:#291c2b;transform-origin:center center}
+.portfolio-v15 .carousel-slide.is-flying{will-change:transform,opacity}
+.flight-cover{position:absolute;inset:0;z-index:5;pointer-events:none;display:none;border-radius:inherit;overflow:hidden;background:#291c2b}
+.flight-cover img{display:block;width:100%;height:100%;object-fit:cover}
+.is-flying .flight-cover{display:block}
+.is-active .flight-cover{opacity:0}
+.portfolio-v15 .portfolio-peek{height:auto;aspect-ratio:1.55;top:calc(50% - 65px)}
+@media(max-width:760px){.portfolio-v15 .carousel-window{overflow:hidden;background:#291c2b}.portfolio-v15 .carousel-slide{border-radius:0}.flight-cover{display:none!important}}
+
 </style><!-- Font licenses
 The MIT License
 
@@ -635,33 +646,72 @@ let slideAnimations=[];
 let slideTransitionVersion=0;
 const previewImages=slides.map(slide=>slide.querySelector('.slide-photos img').src);
 const previewNames=['Медиапроект','Практика','Обучение'];
+// A card moves only between the centre and the neighbouring slot.
+// Side previews fade out / appear locally, and never travel behind the stage.
+slides.forEach(slide=>{
+  const cover=document.createElement('div');cover.className='flight-cover';cover.setAttribute('aria-hidden','true');
+  const image=slide.querySelector('.slide-photos img').cloneNode();image.alt='';image.removeAttribute('loading');cover.append(image);slide.append(cover);
+});
 function showSlide(index,initial=false){
   const next=(index+slides.length)%slides.length, previous=activeSlide;
   const version=++slideTransitionVersion;
-  carouselWindow.style.setProperty('--drag-shift','0px');
-  carouselWindow.classList.remove('is-dragging');
+  const direction=(next-previous+slides.length)%slides.length===1?1:-1;
   slideAnimations.forEach(animation=>animation.cancel());slideAnimations=[];
+  carouselWindow.style.setProperty('--drag-shift','0px');carouselWindow.classList.remove('is-dragging');
   slides.forEach((slide,i)=>{
-    slide.classList.remove('is-outgoing','is-next','is-previous');
+    slide.classList.remove('is-outgoing','is-next','is-previous','is-flying');
     slide.classList.toggle('is-active',i===next);
     slide.inert=i!==next;slide.setAttribute('aria-hidden',String(i!==next));
   });
   if(previous!==next&&slides[previous].contains(document.activeElement))carousel.focus({preventScroll:true});
   activeSlide=next;
   carousel.querySelector('.slide-counter').textContent=`${String(next+1).padStart(2,'0')} / ${String(slides.length).padStart(2,'0')}`;
-  carousel.querySelectorAll('.portfolio-peek').forEach(button=>{
+  const desktop=matchMedia('(min-width:761px)').matches;
+  const animate=!initial&&previous!==next&&!carouselMotion.matches;
+  const peeks=[...carousel.querySelectorAll('.portfolio-peek')];
+  const source=peeks.find(button=>Number(button.dataset.step)===direction);
+  const destination=peeks.find(button=>Number(button.dataset.step)===-direction);
+  const options={duration:920,easing:'cubic-bezier(.22,1,.36,1)'};
+  const play=(el,frames,opts={})=>{const animation=el.animate(frames,{...options,...opts});slideAnimations.push(animation);return animation};
+  const setPeek=button=>{
     const i=(next+Number(button.dataset.step)+slides.length)%slides.length;
     button.querySelector('img').src=previewImages[i];
     button.setAttribute('aria-label',`${Number(button.dataset.step)<0?'Предыдущий':'Следующий'}: ${previewNames[i]}`);
-  });
-  if(!initial&&previous!==next&&!carouselMotion.matches){
+  };
+  if(animate){
     const outgoing=slides[previous],incoming=slides[next];
-    const direction=(next-previous+slides.length)%slides.length===1?1:-1;
     outgoing.classList.add('is-outgoing');
-    const exit=outgoing.animate([{opacity:1,transform:'translateX(0)'},{opacity:0,transform:`translateX(${-direction*16}px)`}],{duration:220,easing:'ease-out'});
-    const enter=incoming.animate([{opacity:0,transform:`translateX(${direction*20}px)`},{opacity:1,transform:'translateX(0)'}],{duration:360,easing:'cubic-bezier(.22,1,.36,1)'});
-    slideAnimations=[exit,enter];exit.finished.then(()=>{if(version===slideTransitionVersion)outgoing.classList.remove('is-outgoing')},()=>{if(version===slideTransitionVersion)outgoing.classList.remove('is-outgoing')});
-  }
+    let exit;
+    if(desktop){
+      const stage=carouselWindow.getBoundingClientRect();
+      const slotTransform=button=>{
+        const slot=button.getBoundingClientRect();
+        const x=slot.x+slot.width/2-stage.x-stage.width/2;
+        const y=slot.y+slot.height/2-stage.y-stage.height/2;
+        const scale=Math.min(slot.width/stage.width,slot.height/stage.height);
+        return `translate3d(${x}px,${y}px,0) scale(${scale})`;
+      };
+      const from=slotTransform(source),to=slotTransform(destination);
+      outgoing.classList.add('is-flying');incoming.classList.add('is-flying');
+      exit=play(outgoing,[{transform:'translate3d(0,0,0) scale(1)',opacity:1},{transform:to,opacity:1,offset:.87},{transform:to,opacity:0}],{duration:860});
+      play(incoming,[{transform:from,opacity:.75},{transform:'translate3d(0,0,0) scale(1)',opacity:1}]);
+      play(incoming.querySelector('.flight-cover'),[{opacity:1},{opacity:1,offset:.35},{opacity:0,offset:.82},{opacity:0}]);
+      play(outgoing.querySelector('.flight-cover'),[{opacity:0},{opacity:1,offset:.48},{opacity:1}],{duration:860});
+      // Old outer preview disappears in its own slot; no left-to-right flight.
+      const fade=play(destination,[{opacity:.65,transform:'translateX(0) scale(1)'},{opacity:0,transform:`translateX(${-direction*22}px) scale(.88)`}],{duration:190,fill:'forwards'});
+      fade.finished.then(()=>{if(version!==slideTransitionVersion)return;setPeek(destination);fade.cancel();play(destination,[{opacity:0},{opacity:.65}],{duration:180,delay:510,fill:'backwards'})},()=>{});
+      setPeek(source);
+      play(source,[{opacity:0,transform:`translateX(${direction*28}px) scale(.88)`},{opacity:.65,transform:'translateX(0) scale(1)'}],{duration:420,delay:470,fill:'backwards'});
+    }else{
+      exit=play(outgoing,[{transform:'translateX(0)',opacity:1},{transform:`translateX(${-direction*100}%)`,opacity:.25}],{duration:560});
+      play(incoming,[{transform:`translateX(${direction*100}%)`,opacity:.4},{transform:'translateX(0)',opacity:1}],{duration:620});
+      peeks.forEach(setPeek);
+    }
+    const cleanup=()=>{if(version!==slideTransitionVersion)return;outgoing.classList.remove('is-outgoing','is-flying');incoming.classList.remove('is-flying')};
+    exit.finished.then(cleanup,()=>{});
+    // Incoming cover may finish a little later than the departing card.
+    if(desktop)slideAnimations.find(animation=>animation.effect?.target===incoming)?.finished.then(()=>{if(version===slideTransitionVersion)incoming.classList.remove('is-flying')},()=>{});
+  }else peeks.forEach(setPeek);
 }
 carousel.querySelectorAll('.portfolio-peek').forEach(button=>button.addEventListener('click',()=>showSlide(activeSlide+Number(button.dataset.step))));
 carousel.querySelector('.slide-prev').addEventListener('click',()=>showSlide(activeSlide-1));

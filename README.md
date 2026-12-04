@@ -2,7 +2,7 @@
 
 Сайт: https://meepmap-abuzer.github.io/emilia-portfolio/
 
-`index.html` — автономная версия v15. CSS, JavaScript, изображения и локальные шрифты встроены в файл. Сборка и внешние CDN не нужны.
+`index.html` — автономная версия v16. CSS, JavaScript, изображения и локальные шрифты встроены в файл. Сборка и внешние CDN не нужны.
 
 GitHub Pages публикует ветку `main`, папку `/ (root)`.
 
